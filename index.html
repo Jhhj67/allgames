@@ -104,6 +104,16 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;font-size:12.5px;color:
 .field textarea{min-height:120px;resize:vertical}
 .err{color:var(--danger);font-size:13px;min-height:1.2em}
 </style>
+<style>
+.card .foot{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.like{position:relative;z-index:2;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:999px;padding:3px 11px;font-size:12.5px;font-weight:700;cursor:pointer;line-height:1.5}
+.like:hover{color:var(--ink);border-color:var(--ink)}
+.like[aria-pressed="true"]{color:#e8457c;border-color:#e8457c}
+.like.lg{padding:11px 18px;font-size:15px;border-radius:14px;line-height:1.6}
+.shots{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:6px}
+.shots a{flex:none;scroll-snap-align:start;display:block;min-width:0}
+.shots img{display:block;height:200px;max-width:80vw;border-radius:14px;border:1px solid var(--line);object-fit:cover;background:var(--chip)}
+</style>
 </head>
 <body>
 <header class="top">
@@ -124,7 +134,7 @@ const TAGS=["샌드박스","RPG","힐링","교통","음악","아케이드","퍼�
 
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const view=document.getElementById("view"), nav=document.getElementById("nav");
-let me=null, games=[], loaded=false, filter=null, query="", authMode="in", rid=0;
+let me=null, liked=new Set(), games=[], loaded=false, filter=null, query="", authMode="in", rid=0;
 
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=iso=>new Date(iso).toLocaleDateString("sv-SE",{timeZone:"Asia/Seoul"}).replace(/-/g,".");
@@ -136,18 +146,21 @@ const toEmail=id=>id+"@"+EMAIL_DOMAIN;
 const canManage=g=>!!me&&(me.id===g.author_id||me.admin);
 
 async function loadMe(){
-  me=null;
+  me=null;liked=new Set();
   const {data}=await sb.auth.getSession();
   const u=data?.session?.user;
   if(!u)return;
   me={id:u.id,name:u.user_metadata?.username||String(u.email||"").split("@")[0],admin:false};
   const r=await sb.from("profiles").select("is_admin").eq("id",u.id).maybeSingle();
   if(r.data)me.admin=!!r.data.is_admin;
+  const lr=await sb.from("likes").select("game_id").eq("user_id",u.id);
+  if(lr.data)liked=new Set(lr.data.map(x=>x.game_id));
 }
 async function loadGames(){
-  const r=await sb.from("games").select("*, profiles(username)").order("created_at",{ascending:false});
+  let r=await sb.from("games").select("*, profiles(username), likes(count)").order("created_at",{ascending:false});
+  if(r.error)r=await sb.from("games").select("*, profiles(username)").order("created_at",{ascending:false});
   if(r.error){games=[];loaded=true;return r.error.message}
-  games=r.data.map(g=>({...g,author:g.profiles?.username||"?"}));
+  games=r.data.map(g=>({...g,author:g.profiles?.username||"?",likes:g.likes?.[0]?.count||0,screenshots:g.screenshots||[]}));
   loaded=true;return "";
 }
 
@@ -155,7 +168,7 @@ function drawNav(page){
   nav.innerHTML=`<a href="#home" class="${page==="home"?"on":""}">게임 목록</a><a href="#upload" class="${page==="upload"?"on":""}">게임 올리기</a>`+
     (me?`<span class="who">${esc(me.name)}님${me.admin?" (관리자)":""}</span><button type="button" id="logout">로그아웃</button>`:`<a href="#login" class="${page==="login"?"on":""}">로그인</a>`);
   const lo=document.getElementById("logout");
-  if(lo)lo.onclick=async()=>{await sb.auth.signOut();me=null;location.hash="home";route()};
+  if(lo)lo.onclick=async()=>{await sb.auth.signOut();me=null;liked=new Set();location.hash="home";route()};
 }
 
 function thumbHTML(g,big){
@@ -165,6 +178,24 @@ function thumbHTML(g,big){
 function tagsHTML(g){
   return (g.hidden?[`<span class="tag hid">숨김</span>`]:[]).concat(g.tags.map(t=>`<span class="tag">${esc(t)}</span>`)).join("");
 }
+const likeBtn=(g,lg)=>`<button type="button" class="like${lg?" lg":""}" data-id="${esc(g.id)}" aria-pressed="${liked.has(g.id)}" aria-label="좋아요">♥ <span>${g.likes||0}</span></button>`;
+function syncLike(g){
+  document.querySelectorAll('.like[data-id="'+g.id+'"]').forEach(b=>{
+    b.setAttribute("aria-pressed",String(liked.has(g.id)));
+    b.querySelector("span").textContent=g.likes;
+  });
+}
+async function toggleLike(g){
+  if(!me){location.hash="login";return}
+  const had=liked.has(g.id);
+  if(had){liked.delete(g.id);g.likes=Math.max(0,g.likes-1)}else{liked.add(g.id);g.likes++}
+  syncLike(g);
+  const r=had?await sb.from("likes").delete().eq("game_id",g.id).eq("user_id",me.id):await sb.from("likes").insert({game_id:g.id});
+  if(r.error){
+    if(had){liked.add(g.id);g.likes++}else{liked.delete(g.id);g.likes=Math.max(0,g.likes-1)}
+    syncLike(g);
+  }
+}
 function cardHTML(g){
   return `<article class="card" data-id="${esc(g.id)}">
     <div class="row">${thumbHTML(g)}
@@ -172,7 +203,7 @@ function cardHTML(g){
       <div class="tags">${tagsHTML(g)}</div></div>
       ${g.play_url?`<a class="play" href="${esc(g.play_url)}" target="_blank" rel="noopener" aria-label="${esc(g.name)} 웹으로 플레이" title="웹으로 플레이">▶</a>`:""}
     </div>
-    <p class="meta">${esc(g.author)} · 첫 업로드 ${fmt(g.created_at)}</p>
+    <div class="foot"><p class="meta">${esc(g.author)} · 첫 업로드 ${fmt(g.created_at)}</p>${likeBtn(g)}</div>
   </article>`;
 }
 function filtered(){
@@ -204,6 +235,8 @@ async function home(my){
     drawGrid();
   };
   document.getElementById("grid").addEventListener("click",e=>{
+    const lk=e.target.closest(".like");
+    if(lk){e.preventDefault();e.stopPropagation();const lg=games.find(x=>x.id===lk.dataset.id);if(lg)toggleLike(lg);return}
     const c=e.target.closest(".card");if(!c||e.target.closest(".play"))return;
     if(e.ctrlKey||e.metaKey){
       e.preventDefault();
@@ -236,13 +269,16 @@ async function detail(id,my){
     <div class="actions">
       ${g.play_url?`<a class="btn primary" href="${esc(g.play_url)}" target="_blank" rel="noopener">▶ 웹으로 플레이</a>`:`<span class="btn" aria-disabled="true">▶ 웹 버전 없음</span>`}
       ${g.exe_url?`<a class="btn" href="${esc(g.exe_url)}" target="_blank" rel="noopener">⬇ exe 다운로드</a>`:`<span class="btn" aria-disabled="true">⬇ exe 없음</span>`}
+      ${likeBtn(g,true)}
     </div>
+    ${g.screenshots.length?`<h2 class="intro-h">플레이 화면</h2><div class="shots">${g.screenshots.map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(g.name)} 플레이 화면" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('a').remove()"></a>`).join("")}</div>`:""}
     <h2 class="intro-h">게임 소개</h2>
     <p class="intro">${esc(g.intro||"아직 소개가 없어요.")}</p>
     ${canManage(g)?`<div class="actions manage"><a class="btn" href="#edit-${esc(g.id)}">수정</a>
       ${me.admin?`<button type="button" class="btn" id="hide">${g.hidden?"다시 보이게 하기":"숨기기"}</button>`:""}
       <button type="button" class="btn danger" id="del">삭제</button></div><p class="err" id="err" role="alert"></p>`:""}
   </section>`;
+  const lb=document.querySelector(".detail .like");if(lb)lb.onclick=()=>toggleLike(g);
   const del=document.getElementById("del"), hide=document.getElementById("hide"), err=document.getElementById("err");
   if(del){
     let armed=false;
@@ -314,6 +350,7 @@ function formView(g){
     <h1>${g?"게임 수정":"게임 올리기"}</h1>
     <div class="field"><label for="g-name">게임 이름</label><input id="g-name" maxlength="30" value="${esc(g?.name)}"></div>
     <div class="field"><label for="g-thumb">썸네일 이미지 주소 (선택)</label><input id="g-thumb" placeholder="https://..." value="${esc(g?.thumb_url)}"><span class="sub">이미지 파일의 주소예요. 비워 두면 이름 첫 글자로 로고가 만들어져요.</span></div>
+    <div class="field"><label for="g-shots">플레이 화면 이미지 주소 (선택, 최대 4개)</label><textarea id="g-shots" style="min-height:90px" placeholder="https://...&#10;https://...">${esc((g?.screenshots||[]).join("\n"))}</textarea><span class="sub">한 줄에 주소 하나씩 적어 주세요. 이미지 파일의 주소여야 해요.</span></div>
     <div class="field"><label for="g-intro">게임 소개</label><textarea id="g-intro" maxlength="1500" placeholder="어떤 게임인지, 조작법, 업데이트 내용을 적어 주세요.">${esc(g?.intro)}</textarea></div>
     <div class="field"><span class="lab">태그</span><div class="chips" id="g-tags">${TAGS.map(t=>`<button type="button" class="chip" data-t="${t}" aria-pressed="${picked.has(t)}">${t}</button>`).join("")}</div></div>
     <div class="field"><label for="g-play">웹 플레이 링크</label><input id="g-play" placeholder="https://..." value="${esc(g?.play_url)}"></div>
@@ -335,7 +372,10 @@ function formView(g){
     if(play&&!isHttps(play)){err.textContent="웹 플레이 링크는 https로 시작해야 해요.";return}
     if(exe&&!isHttps(exe)){err.textContent="exe 링크는 https로 시작해야 해요.";return}
     if(thumb&&!isHttps(thumb)){err.textContent="썸네일 주소는 https로 시작해야 해요.";return}
-    const row={name,intro:v("g-intro"),tags:TAGS.filter(t=>picked.has(t)),play_url:play||null,exe_url:exe||null,thumb_url:thumb||null};
+    const shots=[...new Set(v("g-shots").split(/\s+/).filter(Boolean))];
+    if(shots.length>4){err.textContent="플레이 화면은 최대 4개까지 등록할 수 있어요.";return}
+    if(shots.some(u=>!isHttps(u)||u.length>500)){err.textContent="플레이 화면 주소는 https로 시작해야 해요.";return}
+    const row={name,intro:v("g-intro"),tags:TAGS.filter(t=>picked.has(t)),play_url:play||null,exe_url:exe||null,thumb_url:thumb||null,screenshots:shots};
     err.textContent="";send.disabled=true;
     const r=g?await sb.from("games").update(row).eq("id",g.id).select().single():await sb.from("games").insert(row).select().single();
     send.disabled=false;
