@@ -100,7 +100,7 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;font-size:12.5px;color:
 .field{display:flex;flex-direction:column;gap:6px}
 .field label,.field .lab{font-size:13px;font-weight:700}
 .field .sub{font-size:12px;color:var(--muted)}
-.field input,.field textarea{padding:11px 13px;border:1px solid var(--line);border-radius:13px;background:var(--bg);width:100%}
+.field input,.field textarea,.field select{font:inherit;color:inherit;padding:11px 13px;border:1px solid var(--line);border-radius:13px;background:var(--bg);width:100%}
 .field textarea{min-height:120px;resize:vertical}
 .err{color:var(--danger);font-size:13px;min-height:1.2em}
 </style>
@@ -467,9 +467,14 @@ async function meView(my){
     if(av&&(!isHttps(av)||av.length>500)){err.textContent="프로필 사진 주소는 https로 시작해야 해요.";return}
     if(NOLINK.test(bio)){err.textContent="자기소개에는 링크를 넣을 수 없어요.";return}
     err.textContent="";send.disabled=true;
-    const w=await sb.from("profiles").update({avatar_url:av||null,bio}).eq("id",me.id);
+    if(av){
+      const ok=await new Promise(res=>{const im=new Image();im.referrerPolicy="no-referrer";const t=setTimeout(()=>res(false),8000);im.onload=()=>{clearTimeout(t);res(true)};im.onerror=()=>{clearTimeout(t);res(false)};im.src=av});
+      if(!ok){send.disabled=false;err.textContent="이 주소는 사진으로 불러올 수 없어요. 사진 파일 자체의 주소(.png, .jpg 등으로 끝나는 직접 링크)인지 확인해 주세요. 공유 페이지 주소나 로그인이 필요한 주소는 안 돼요.";return}
+    }
+    const w=await sb.from("profiles").update({avatar_url:av||null,bio}).eq("id",me.id).select("avatar_url");
     send.disabled=false;
     if(w.error){err.textContent="저장하지 못했어요. "+w.error.message;return}
+    if(!w.data||!w.data.length){err.textContent="저장이 반영되지 않았어요. 데이터베이스의 프로필 수정 설정(SQL)이 아직 적용되지 않았을 수 있어요.";return}
     loaded=false;location.hash="user-"+me.name;
   };
 }
@@ -540,7 +545,7 @@ async function newsView(my){
     el.innerHTML=shown.length?shown.map(u=>updateHTML(u,true)).join(""):`<p class="empty">올라온 소식이 아직 없어요.</p>`;
     bindUpdateDel(el,()=>newsView(my));
   };
-  view.innerHTML=`<div class="ph2"><h1>소식</h1>${me&&me.admin?`<a class="btn" href="#update-site">개블현스 소식 올리기</a>`:""}</div>
+  view.innerHTML=`<div class="ph2"><h1>소식</h1>${me?`<a class="btn" href="#update-new">소식 올리기</a>`:""}</div>
     <div class="chips" id="kchips" role="group" aria-label="종류" style="margin-bottom:14px">
       <button type="button" class="chip" data-k="" aria-pressed="${!newsKind}">전체</button>
       ${Object.entries(KIND).map(([k,v])=>`<button type="button" class="chip" data-k="${k}" aria-pressed="${newsKind===k}">${v}</button>`).join("")}
@@ -557,18 +562,17 @@ async function newsView(my){
 
 async function updateForm(target,my){
   if(!me){view.innerHTML=`<section class="panel"><h1>소식 올리기</h1><p>먼저 로그인해 주세요.</p><a class="btn primary" href="#login" style="justify-content:center">로그인하러 가기</a></section>`;return}
-  let title="개블현스 소식 올리기", g=null;
-  if(target==="site"){
-    if(!me.admin){view.innerHTML=`<a class="back" href="#news">← 소식</a><p class="empty">개블현스 소식은 관리자만 올릴 수 있어요.</p>`;return}
-  }else{
-    if(!await ensureGames(my))return;
-    g=games.find(x=>x.id===target);
-    if(!g||me.id!==g.author_id){view.innerHTML=`<a class="back" href="#home">← 게임 목록</a><p class="empty">내가 올린 게임에만 소식을 올릴 수 있어요.</p>`;return}
-    title=`${g.name} 업데이트 소식`;
-  }
+  if(!await ensureGames(my))return;
+  const mine=games.filter(x=>x.author_id===me.id);
+  const opts=mine.map(x=>({v:x.id,t:x.name}));
+  if(me.admin)opts.push({v:"site",t:"개블현스 (사이트 소식)"});
+  if(!opts.length){view.innerHTML=`<a class="back" href="#news">← 소식</a><section class="panel"><h1>소식 올리기</h1><p>내가 올린 게임이 있어야 소식을 올릴 수 있어요.</p><a class="btn primary" href="#upload" style="justify-content:center">게임 올리기</a></section>`;return}
+  const pick=opts.some(o=>o.v===target)?target:opts[0].v;
+  const title="소식 올리기";
   let kind="release";
   view.innerHTML=`<section class="panel wide">
     <h1>${esc(title)}</h1>
+    <div class="field"><label for="u-target">올릴 곳</label><select id="u-target">${opts.map(o=>`<option value="${esc(o.v)}"${o.v===pick?" selected":""}>${esc(o.t)}</option>`).join("")}</select></div>
     <div class="field"><span class="lab">종류</span><div class="chips" id="u-kind" role="group" aria-label="종류">${Object.entries(KIND).map(([k,v])=>`<button type="button" class="chip" data-k="${k}" aria-pressed="${k===kind}">${v}</button>`).join("")}</div><span class="sub">릴리즈는 정식 업데이트, 프리릴리즈는 미리 해 보는 버전, 버그픽스는 오류 수정이에요.</span></div>
     <div class="field"><label for="u-ver">버전 (선택)</label><input id="u-ver" maxlength="20" placeholder="예: 2.7.1"></div>
     <div class="field"><label for="u-body">본문</label><textarea id="u-body" maxlength="1500" placeholder="무엇이 바뀌었는지 적어 주세요. (1500자 이하, 링크는 넣을 수 없어요)"></textarea></div>
@@ -591,10 +595,11 @@ async function updateForm(target,my){
     if(shots.length>4){err.textContent="플레이 화면은 최대 4개까지 등록할 수 있어요.";return}
     if(shots.some(u=>!isHttps(u)||u.length>500)){err.textContent="플레이 화면 주소는 https로 시작해야 해요.";return}
     err.textContent="";send.disabled=true;
-    const w=await sb.from("updates").insert({game_id:g?g.id:null,kind,version,body,screenshots:shots});
+    const tv=document.getElementById("u-target").value, gid=tv==="site"?null:tv;
+    const w=await sb.from("updates").insert({game_id:gid,kind,version,body,screenshots:shots});
     send.disabled=false;
     if(w.error){err.textContent="저장하지 못했어요. "+w.error.message;return}
-    location.hash=g?"game-"+g.id:"news";
+    location.hash=gid?"game-"+gid:"news";
   };
 }
 
