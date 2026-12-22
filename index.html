@@ -152,6 +152,7 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;font-size:12.5px;color:
 .uh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .ubody{white-space:pre-wrap;overflow-wrap:anywhere}
 .notice{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-bottom:14px;text-decoration:none}
+.nwrap{transition:opacity .22s ease}.nwrap.out{opacity:0}.sitebadge.gm{background:var(--surface);color:var(--ink);border:1px solid var(--line)}.ndots{display:flex;justify-content:center;gap:6px;margin:-6px 0 12px}.ndots button{width:7px;height:7px;padding:0;border-radius:50%;border:0;background:var(--line);cursor:pointer}.ndots button[aria-pressed=true]{background:var(--ink)}@media (prefers-reduced-motion:reduce){.nwrap{transition:none}}
 .notice:hover{border-color:var(--ink)}
 .notice span.nt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 160px;color:var(--muted);font-size:13.5px}
 .ph2{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:space-between;margin-bottom:12px}
@@ -491,13 +492,41 @@ async function loadNewsDot(){
   if(!seen){setSeen(top);return}
   if(top>seen){newsDot=true;drawNav(curPage)}
 }
+let noticeTimer=null;
 async function loadNotice(my){
-  const r=await sb.from("updates").select("*").is("game_id",null).order("created_at",{ascending:false}).limit(1);
-  const u=r.data?.[0], box=document.getElementById("notice");
-  if(my!==rid||!u||!box)return;
-  if(Date.now()-new Date(u.created_at).getTime()>14*864e5)return;
-  const first=String(u.body).split("\n")[0];
-  box.innerHTML=`<a class="notice" href="#news"><span class="sitebadge">개블현스 소식</span><span class="kind ${esc(u.kind)}">${esc(KIND[u.kind]||"")}</span><span class="nt">${esc(u.version?u.version+" · ":"")}${esc(first)}</span></a>`;
+  clearInterval(noticeTimer);
+  const since=new Date(Date.now()-864e5).toISOString();
+  const r=await sb.from("updates").select(UPD_SEL).gte("created_at",since).order("created_at",{ascending:false}).limit(8);
+  const box=document.getElementById("notice");
+  if(my!==rid||!box||r.error||!r.data||!r.data.length)return;
+  const list=r.data;let i=0,paused=false;
+  const item=u=>{
+    const first=String(u.body).split("\n")[0];
+    const badge=u.game_id?`<span class="sitebadge gm">${esc(u.games?.name||"게임")}</span>`:`<span class="sitebadge">개블현스 소식</span>`;
+    const href=u.game_id?`#game-${esc(u.game_id)}`:"#news";
+    return `<a class="notice" href="${href}">${badge}<span class="kind ${esc(u.kind)}">${esc(KIND[u.kind]||"")}</span><span class="nt">${esc(u.version?u.version+" · ":"")}${esc(first)}</span></a>`;
+  };
+  const dots=()=>list.length>1?`<div class="ndots" role="group" aria-label="소식 넘기기">${list.map((_,k)=>`<button type="button" data-k="${k}" aria-label="${k+1}번째 소식" aria-pressed="${k===i}"></button>`).join("")}</div>`:"";
+  const draw=()=>{box.innerHTML=`<div class="nwrap" aria-live="off">${item(list[i])}</div>${dots()}`};
+  const go=k=>{
+    const w=box.querySelector(".nwrap");
+    i=(k+list.length)%list.length;
+    if(!w){draw();return}
+    w.classList.add("out");
+    setTimeout(()=>{if(!document.getElementById("notice")||document.getElementById("notice")!==box)return;draw()},220);
+  };
+  draw();
+  if(list.length>1){
+    box.onclick=e=>{const b=e.target.closest(".ndots button");if(b){e.preventDefault();go(+b.dataset.k)}};
+    box.onmouseenter=()=>paused=true;box.onmouseleave=()=>paused=false;
+    box.onfocusin=()=>paused=true;box.onfocusout=()=>paused=false;
+    if(!matchMedia("(prefers-reduced-motion: reduce)").matches){
+      noticeTimer=setInterval(()=>{
+        if(document.getElementById("notice")!==box){clearInterval(noticeTimer);return}
+        if(!paused&&!document.hidden)go(i+1);
+      },5000);
+    }
+  }
 }
 function shotsHTML(arr,alt){
   return arr&&arr.length?`<div class="shots">${arr.map(u=>`<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="${esc(alt)} 화면" loading="lazy" referrerpolicy="no-referrer" onerror="this.closest('a').remove()"></a>`).join("")}</div>`:"";
