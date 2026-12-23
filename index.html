@@ -137,6 +137,8 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;font-size:12.5px;color:
 .ritem .rh{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
 .ritem .st{color:#f2a516;letter-spacing:1px}
 .ritem p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
+.banbar{background:var(--danger);color:#fff;text-align:center;padding:9px 14px;font-size:13.5px;font-weight:700}.mrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 14px}.mrow .mt{flex:1 1 200px;min-width:0;font-size:14px;overflow-wrap:anywhere}.mrow .mt small{display:block;color:var(--muted);font-size:12px}.mrow .btn{padding:6px 12px;font-size:13px}.mlist{display:flex;flex-direction:column;gap:8px;margin-top:12px}.tag.ban{background:var(--danger);color:#fff}
+.sortsel{align-self:stretch;min-height:44px;font:inherit;color:inherit;padding:0 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface);cursor:pointer;flex:none}
 .linkbtn{border:0;background:none;color:var(--muted);font-size:12px;cursor:pointer;padding:0;margin-left:auto}
 </style>
 <style>
@@ -166,6 +168,7 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;font-size:12.5px;color:
     <nav class="nav" id="nav" aria-label="메뉴"></nav>
   </div>
 </header>
+<div id="banbar" class="banbar" role="alert" hidden></div>
 <main id="view"></main>
 <footer>개블현스 · 직접 만든 게임 모음</footer>
 
@@ -178,7 +181,8 @@ const TAGS=["샌드박스","RPG","힐링","교통","음악","아케이드","퍼�
 
 const sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
 const view=document.getElementById("view"), nav=document.getElementById("nav");
-let newsDot=false, curPage="home", newsKind=null;
+let sortBy=(()=>{try{return localStorage.getItem("gbhs_sort")||"new"}catch(e){return"new"}})();
+let newsDot=false, curPage="home", newsKind=null, newsFollow=false, following=new Set();
 let me=null, liked=new Set(), games=[], loaded=false, filter=null, query="", authMode="in", rid=0;
 
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -195,17 +199,25 @@ function avatarHTML(name,url,size){
 }
 function setRatings(g,arr){g.rcount=arr.length;g.ravg=arr.length?arr.reduce((a,b)=>a+b,0)/arr.length:0}
 const canManage=g=>!!me&&(me.id===g.author_id||me.admin);
+const isStaff=()=>!!me&&!!(me.admin||me.mod);
+let myRatings=new Map();
 
 async function loadMe(){
-  me=null;liked=new Set();
+  me=null;liked=new Set();following=new Set();myRatings=new Map();
   const {data}=await sb.auth.getSession();
   const u=data?.session?.user;
   if(!u)return;
   me={id:u.id,name:u.user_metadata?.username||String(u.email||"").split("@")[0],admin:false};
-  const r=await sb.from("profiles").select("is_admin").eq("id",u.id).maybeSingle();
-  if(r.data)me.admin=!!r.data.is_admin;
+  let r=await sb.from("profiles").select("is_admin, banned, is_mod").eq("id",u.id).maybeSingle();
+  if(r.error)r=await sb.from("profiles").select("is_admin, banned").eq("id",u.id).maybeSingle();
+  if(r.error)r=await sb.from("profiles").select("is_admin").eq("id",u.id).maybeSingle();
+  if(r.data){me.admin=!!r.data.is_admin;me.banned=!!r.data.banned;me.mod=!!r.data.is_mod}
+  const mr=await sb.from("reviews").select("game_id, rating").eq("user_id",u.id);
+  if(mr.data)myRatings=new Map(mr.data.map(x=>[x.game_id,x.rating]));
   const lr=await sb.from("likes").select("game_id").eq("user_id",u.id);
   if(lr.data)liked=new Set(lr.data.map(x=>x.game_id));
+  const fr=await sb.from("follows").select("followee_id").eq("follower_id",u.id);
+  if(fr.data)following=new Set(fr.data.map(x=>x.followee_id));
 }
 async function loadGames(){
   const sels=[
@@ -227,9 +239,11 @@ async function loadGames(){
 function drawNav(page){
   curPage=page;
   nav.innerHTML=`<a href="#home" class="${page==="home"?"on":""}">게임 목록</a><a href="#news" class="${page==="news"?"on":""}">소식${newsDot?`<span class="dot" aria-label="새 소식"></span>`:""}</a><a href="#upload" class="${page==="upload"?"on":""}">게임 올리기</a>`+
-    (me?`<a href="#user-${esc(me.name)}" class="${page==="me"?"on":""}">${esc(me.name)}님${me.admin?" (관리자)":""}</a><button type="button" id="logout">로그아웃</button>`:`<a href="#login" class="${page==="login"?"on":""}">로그인</a>`);
+    (isStaff()?`<a href="#admin" class="${page==="admin"?"on":""}">관리</a>`:"")+(me?`<a href="#user-${esc(me.name)}" class="${page==="me"?"on":""}">${esc(me.name)}님${me.admin?" (관리자)":me.mod?" (부관리자)":""}</a><button type="button" id="logout">로그아웃</button>`:`<a href="#login" class="${page==="login"?"on":""}">로그인</a>`);
+  const bb=document.getElementById("banbar");
+  if(bb){bb.hidden=!(me&&me.banned);bb.textContent="이용이 정지된 계정이에요. 게임, 후기, 소식을 올리거나 수정할 수 없어요."}
   const lo=document.getElementById("logout");
-  if(lo)lo.onclick=async()=>{await sb.auth.signOut();me=null;liked=new Set();location.hash="home";route()};
+  if(lo)lo.onclick=async()=>{await sb.auth.signOut();me=null;liked=new Set();following=new Set();filter=filter==="__f"?null:filter;newsFollow=false;location.hash="home";route()};
 }
 
 function thumbHTML(g,big){
@@ -267,20 +281,76 @@ function cardHTML(g){
     <div class="foot"><p class="meta"><a class="au" href="#user-${esc(g.author)}">${esc(g.author)}</a> · 첫 업로드 ${fmt(g.created_at)}</p><span class="acts">${g.rcount?`<span class="rate">★ ${g.ravg.toFixed(1)}</span>`:""}${likeBtn(g)}</span></div>
   </article>`;
 }
+const SORTS={new:"최신순",likes:"좋아요순",rating:"평점순",name:"가나다순"};
+function ratingScore(g){return g.rcount?(g.ravg*g.rcount+3.5*3)/(g.rcount+3):-1}
+function sortGames(arr){
+  const t=(a,b)=>new Date(b.created_at)-new Date(a.created_at);
+  const f={
+    new:t,
+    likes:(a,b)=>(b.likes||0)-(a.likes||0)||t(a,b),
+    rating:(a,b)=>ratingScore(b)-ratingScore(a)||(b.rcount||0)-(a.rcount||0)||(b.likes||0)-(a.likes||0)||t(a,b),
+    name:(a,b)=>a.name.localeCompare(b.name,"ko")
+  }[sortBy]||t;
+  return arr.slice().sort(f);
+}
 function filtered(){
   const q=query.trim().toLowerCase();
-  return games.filter(g=>(!filter||g.tags.includes(filter))&&(!q||g.name.toLowerCase().includes(q)||g.author.toLowerCase().includes(q)));
+  return sortGames(games.filter(g=>(!filter||(filter==="__f"?following.has(g.author_id):g.tags.includes(filter)))&&(!q||g.name.toLowerCase().includes(q)||g.author.toLowerCase().includes(q))));
 }
 function drawGrid(err){
   const list=filtered(), grid=document.getElementById("grid"), st=document.getElementById("stats");
   if(!grid)return;
   if(err){grid.innerHTML=`<p class="empty">게임 목록을 불러오지 못했어요.<br>${esc(err)}</p>`;return}
   if(st)st.textContent=`게임 ${games.length}개 · 제작자 ${new Set(games.map(g=>g.author_id)).size}명`;
-  grid.innerHTML=list.length?list.map(cardHTML).join(""):`<p class="empty">${games.length?"맞는 게임이 아직 없어요.":"아직 올라온 게임이 없어요. 첫 게임을 올려 보세요!"}</p>`;
+  drawReco();
+  grid.innerHTML=list.length?list.map(cardHTML).join(""):`<p class="empty">${filter==="__f"&&!following.size?"아직 팔로우한 개발자가 없어요.<br>마음에 드는 게임의 제작자 프로필에서 팔로우해 보세요.":games.length?"맞는 게임이 아직 없어요.":"아직 올라온 게임이 없어요. 첫 게임을 올려 보세요!"}</p>`;
 }
 
-function bindGrid(){
-  document.getElementById("grid").addEventListener("click",e=>{
+
+function popScore(g){const mx=Math.max(1,...games.map(x=>x.likes||0));return ((g.likes||0)/mx)*0.6+Math.max(0,ratingScore(g)>0?(ratingScore(g)-3)/2:0)*0.4}
+function similarGames(g,n){
+  const A=new Set(g.tags);
+  return games.filter(c=>c.id!==g.id&&!c.hidden).map(c=>{
+    const B=new Set(c.tags);let inter=0;A.forEach(t=>{if(B.has(t))inter++});
+    const jac=inter/((A.size+B.size-inter)||1);
+    return {c,s:(inter?3*jac:0)+(c.author_id===g.author_id?1:0)+(inter||c.author_id===g.author_id?0.5*popScore(c):0)};
+  }).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,n).map(x=>x.c);
+}
+function recommendForMe(n){
+  const pool=games.filter(c=>!c.hidden&&!(me&&c.author_id===me.id));
+  const w={};let has=false;
+  if(me){
+    games.forEach(g=>{
+      let v=0;
+      if(liked.has(g.id))v+=1;
+      const r=myRatings.get(g.id);
+      if(r!=null)v+=r>=4?2:r<=2?-1.5:0;
+      if(v){has=true;g.tags.forEach(t=>{w[t]=(w[t]||0)+v})}
+    });
+  }
+  const seen=g=>me&&(liked.has(g.id)||myRatings.has(g.id));
+  if(!has)return {title:"지금 인기 있는 게임",list:pool.slice().sort((a,b)=>popScore(b)-popScore(a)||new Date(b.created_at)-new Date(a.created_at)).slice(0,n)};
+  const list=pool.filter(c=>!seen(c)).map(c=>({c,s:c.tags.reduce((a,t)=>a+(w[t]||0),0)/Math.sqrt(c.tags.length||1)+0.5*popScore(c)})).filter(x=>x.s>0).sort((a,b)=>b.s-a.s).slice(0,n).map(x=>x.c);
+  return {title:"이런 게임은 어때요?",list};
+}
+function drawReco(){
+  const box=document.getElementById("reco");if(!box)return;
+  if(query.trim()||filter||games.filter(g=>!g.hidden).length<4){box.innerHTML="";return}
+  const r=recommendForMe(3);
+  if(r.list.length<2){box.innerHTML="";return}
+  box.innerHTML=`<h2 class="intro-h" style="margin:4px 0 10px">${r.title}</h2><div class="grid" id="rgrid">${r.list.map(cardHTML).join("")}</div>`;
+  bindGrid("rgrid");
+}
+function drawSimilar(g){
+  const box=document.getElementById("reco");if(!box)return;
+  const l=similarGames(g,3);
+  if(!l.length){box.innerHTML="";return}
+  box.innerHTML=`<h2 class="intro-h" style="margin:14px 0 10px">이런 게임은 어때요?</h2><div class="grid" id="rgrid">${l.map(cardHTML).join("")}</div>`;
+  bindGrid("rgrid");
+}
+function bindGrid(id){
+  const gx=document.getElementById(id||"grid");if(!gx)return;
+  gx.addEventListener("click",e=>{
     const lk=e.target.closest(".like");
     if(lk){e.preventDefault();e.stopPropagation();const lg=games.find(x=>x.id===lk.dataset.id);if(lg)toggleLike(lg);return}
     const c=e.target.closest(".card");if(!c||e.target.closest(".play,.au"))return;
@@ -295,14 +365,17 @@ function bindGrid(){
 async function home(my){
   view.innerHTML=`<section class="hero"><h1>직접 만든 <mark>게임</mark>,<br>한곳에서 즐겨요</h1><p id="stats">&nbsp;</p></section>
   <div id="notice"></div>
-  <div class="bar"><input class="search" id="q" type="search" placeholder="게임 이름이나 제작자를 검색해 보세요" value="${esc(query)}" aria-label="검색"></div>
+  <div class="bar"><input class="search" id="q" type="search" placeholder="게임 이름이나 제작자를 검색해 보세요" value="${esc(query)}" aria-label="검색"><select id="sort" class="sortsel" aria-label="정렬">${Object.entries(SORTS).map(([k,v])=>`<option value="${k}"${k===sortBy?" selected":""}>${v}</option>`).join("")}</select></div>
   <div class="chips" id="chips" role="group" aria-label="태그">
     <button type="button" class="chip" data-t="" aria-pressed="${!filter}">전체</button>
+    ${me?`<button type="button" class="chip" data-t="__f" aria-pressed="${filter==="__f"}">팔로잉</button>`:""}
     ${TAGS.map(t=>`<button type="button" class="chip" data-t="${t}" aria-pressed="${filter===t}">${t}</button>`).join("")}
   </div>
+  <div id="reco"></div>
   <p class="hint">카드를 Ctrl(맥은 Cmd)+클릭하면 바로 웹 플레이로 이동해요. 폰에서는 ▶ 버튼을 눌러 주세요.</p>
   <div class="grid" id="grid"><p class="empty">불러오는 중이에요...</p></div>`;
   document.getElementById("q").oninput=e=>{query=e.target.value;drawGrid()};
+  document.getElementById("sort").onchange=e=>{sortBy=e.target.value;try{localStorage.setItem("gbhs_sort",sortBy)}catch(x){}drawGrid()};
   document.getElementById("chips").onclick=e=>{
     const b=e.target.closest(".chip");if(!b)return;
     filter=b.dataset.t||null;
@@ -345,12 +418,14 @@ async function detail(id,my){
     <div class="ulist" id="gupd"><p class="meta">불러오는 중이에요...</p></div>
     <h2 class="intro-h">후기</h2>
     <div class="reviews" id="reviews"><p class="meta">불러오는 중이에요...</p></div>
-    ${canManage(g)?`<div class="actions manage"><a class="btn" href="#edit-${esc(g.id)}">수정</a>
-      ${me.admin?`<button type="button" class="btn" id="hide">${g.hidden?"다시 보이게 하기":"숨기기"}</button>`:""}
-      <button type="button" class="btn danger" id="del">삭제</button></div><p class="err" id="err" role="alert"></p>`:""}
+    <div id="reco"></div>
+    ${(canManage(g)||isStaff())?`<div class="actions manage">${canManage(g)?`<a class="btn" href="#edit-${esc(g.id)}">수정</a>`:""}
+      ${isStaff()?`<button type="button" class="btn" id="hide">${g.hidden?"다시 보이게 하기":"숨기기"}</button>`:""}
+      ${canManage(g)?`<button type="button" class="btn danger" id="del">삭제</button>`:""}</div><p class="err" id="err" role="alert"></p>`:""}
   </section>`;
   const lb=document.querySelector(".detail .like");if(lb)lb.onclick=()=>toggleLike(g);
   renderGameUpdates(g,my);
+  drawSimilar(g);
   renderReviews(g,my);
   const del=document.getElementById("del"), hide=document.getElementById("hide"), err=document.getElementById("err");
   if(del){
@@ -365,8 +440,8 @@ async function detail(id,my){
   }
   if(hide)hide.onclick=async()=>{
     hide.disabled=true;
-    const r=await sb.from("games").update({hidden:!g.hidden}).eq("id",g.id);
-    if(r.error){err.textContent="바꾸지 못했어요. "+r.error.message;hide.disabled=false;return}
+    const r=await sb.from("games").update({hidden:!g.hidden}).eq("id",g.id).select("id");
+    if(r.error||!r.data||!r.data.length){err.textContent="바꾸지 못했어요. "+(r.error?r.error.message:"권한 설정(SQL)을 확인해 주세요.");hide.disabled=false;return}
     loaded=false;route();
   };
 }
@@ -394,7 +469,7 @@ async function renderReviews(g,my){
     </div>`;
   const items=list.map(x=>{
     const nm=x.profiles?.username||"?";
-    const del=(me&&(me.id===x.user_id||me.admin))?`<button type="button" class="linkbtn" data-del="${esc(x.id)}">삭제</button>`:"";
+    const del=(me&&(me.id===x.user_id||isStaff()))?`<button type="button" class="linkbtn" data-del="${esc(x.id)}">삭제</button>`:"";
     return `<div class="ritem">${avatarHTML(nm,x.profiles?.avatar_url)}<div class="rb"><div class="rh"><a class="au" href="#user-${esc(nm)}">${esc(nm)}</a><span class="st" aria-label="${x.rating}점">${"★".repeat(x.rating)}${"☆".repeat(5-x.rating)}</span><span class="meta">${fmt(x.created_at)}</span>${del}</div>${x.body?`<p>${esc(x.body)}</p>`:""}</div></div>`;
   }).join("");
   box2.innerHTML=summary+form+items;
@@ -439,13 +514,32 @@ async function profileView(name,my){
   const list=games.filter(g=>g.author_id===p.id);
   view.innerHTML=`<a class="back" href="#home">← 게임 목록</a>
   <section class="detail">
-    <div class="phead">${avatarHTML(p.username,p.avatar_url,"lg")}<div><h1>${esc(p.username)}</h1><p class="meta">게임 ${list.length}개 · 가입 ${fmt(p.created_at)}</p></div></div>
+    <div class="phead">${avatarHTML(p.username,p.avatar_url,"lg")}<div><h1>${esc(p.username)}</h1><p class="meta">게임 ${list.length}개 · <span id="fcnt">팔로워 0명</span> · 가입 ${fmt(p.created_at)}</p></div></div>
     <p class="intro">${esc(p.bio||"아직 자기소개가 없어요.")}</p>
-    ${me&&me.id===p.id?`<div class="actions"><a class="btn" href="#me">프로필 수정</a></div>`:""}
+    ${me&&me.id===p.id?`<div class="actions"><a class="btn" href="#me">프로필 수정</a></div>`:`<div class="actions"><button type="button" class="btn${me&&following.has(p.id)?"":" primary"}" id="fbtn" aria-pressed="${!!(me&&following.has(p.id))}">${me&&following.has(p.id)?"팔로잉":"팔로우"}</button></div>`}
   </section>
   <h2 class="intro-h" style="margin:20px 0 10px">올린 게임</h2>
   <div class="grid" id="grid">${list.length?list.map(cardHTML).join(""):`<p class="empty">아직 올린 게임이 없어요.</p>`}</div>`;
   bindGrid();
+  let fcount=0;
+  const showCnt=()=>{const e=document.getElementById("fcnt");if(e)e.textContent=`팔로워 ${fcount}명`};
+  const cr=await sb.from("follows").select("*",{count:"exact",head:true}).eq("followee_id",p.id);
+  if(my!==rid)return;
+  fcount=cr.count||0;showCnt();
+  const fb=document.getElementById("fbtn");
+  if(fb){
+    const paint=()=>{const on=following.has(p.id);fb.textContent=on?"팔로잉":"팔로우";fb.classList.toggle("primary",!on);fb.setAttribute("aria-pressed",String(on))};
+    fb.onclick=async()=>{
+      if(!me){location.hash="login";return}
+      const on=following.has(p.id);
+      fb.disabled=true;
+      if(on){following.delete(p.id);fcount=Math.max(0,fcount-1)}else{following.add(p.id);fcount++}
+      paint();showCnt();
+      const w=on?await sb.from("follows").delete().eq("follower_id",me.id).eq("followee_id",p.id):await sb.from("follows").insert({follower_id:me.id,followee_id:p.id});
+      fb.disabled=false;
+      if(w.error){if(on){following.add(p.id);fcount++}else{following.delete(p.id);fcount=Math.max(0,fcount-1)}paint();showCnt();alert("처리하지 못했어요. "+w.error.message)}
+    };
+  }
 }
 
 async function meView(my){
@@ -533,7 +627,7 @@ function shotsHTML(arr,alt){
 }
 function updateHTML(u,withGame){
   const who=u.game_id?(withGame&&u.games?`<a class="au" href="#game-${esc(u.game_id)}">${esc(u.games.name)}</a>`:""):`<span class="sitebadge">개블현스</span>`;
-  const del=(me&&(me.id===u.author_id||me.admin))?`<button type="button" class="linkbtn" data-udel="${esc(u.id)}">삭제</button>`:"";
+  const del=(me&&(me.id===u.author_id||me.admin||(me.mod&&u.game_id)))?`<button type="button" class="linkbtn" data-udel="${esc(u.id)}">삭제</button>`:"";
   return `<article class="upd"><div class="uh"><span class="kind ${esc(u.kind)}">${esc(KIND[u.kind]||"")}</span>${who}${u.version?`<b>${esc(u.version)}</b>`:""}<span class="meta">${fmt(u.created_at)}</span>${del}</div><p class="ubody">${esc(u.body)}</p>${shotsHTML(u.screenshots,u.games?.name||"개블현스")}</article>`;
 }
 function bindUpdateDel(box,after){
@@ -569,7 +663,7 @@ async function newsView(my){
   if(list[0])setSeen(list[0].created_at);
   newsDot=false;drawNav("news");
   const draw=()=>{
-    const shown=list.filter(u=>!newsKind||u.kind===newsKind);
+    const shown=list.filter(u=>(!newsKind||u.kind===newsKind)&&(!newsFollow||following.has(u.author_id)));
     const el=document.getElementById("ulist");
     el.innerHTML=shown.length?shown.map(u=>updateHTML(u,true)).join(""):`<p class="empty">올라온 소식이 아직 없어요.</p>`;
     bindUpdateDel(el,()=>newsView(my));
@@ -578,12 +672,13 @@ async function newsView(my){
     <div class="chips" id="kchips" role="group" aria-label="종류" style="margin-bottom:14px">
       <button type="button" class="chip" data-k="" aria-pressed="${!newsKind}">전체</button>
       ${Object.entries(KIND).map(([k,v])=>`<button type="button" class="chip" data-k="${k}" aria-pressed="${newsKind===k}">${v}</button>`).join("")}
+      ${me?`<button type="button" class="chip" data-f="1" aria-pressed="${newsFollow}">팔로잉만</button>`:""}
     </div>
     <div class="ulist" id="ulist"></div>`;
   document.getElementById("kchips").onclick=e=>{
     const b=e.target.closest(".chip");if(!b)return;
-    newsKind=b.dataset.k||null;
-    document.querySelectorAll("#kchips .chip").forEach(c=>c.setAttribute("aria-pressed",String((c.dataset.k||null)===newsKind)));
+    if(b.dataset.f)newsFollow=!newsFollow;else newsKind=b.dataset.k||null;
+    document.querySelectorAll("#kchips .chip").forEach(c=>{if(c.dataset.f)c.setAttribute("aria-pressed",String(newsFollow));else c.setAttribute("aria-pressed",String((c.dataset.k||null)===newsKind))});
     draw();
   };
   draw();
@@ -630,6 +725,89 @@ async function updateForm(target,my){
     if(w.error){err.textContent="저장하지 못했어요. "+w.error.message;return}
     location.hash=gid?"game-"+gid:"news";
   };
+}
+
+
+let adminTab="users";
+async function adminView(my){
+  if(!isStaff()){view.innerHTML=`<a class="back" href="#home">← 게임 목록</a><p class="empty">관리자만 볼 수 있어요.</p>`;return}
+  const TABS=[["users","사용자"],["reviews","후기"],["updates","소식"],["games","게임"]];
+  view.innerHTML=`<div class="ph2"><h1>관리</h1></div>
+    <div class="chips" id="atabs" role="group" aria-label="관리 종류">${TABS.map(([k,v])=>`<button type="button" class="chip" data-k="${k}" aria-pressed="${adminTab===k}">${v}</button>`).join("")}</div>
+    <div class="mlist" id="alist"><p class="empty">불러오는 중이에요...</p></div>`;
+  document.getElementById("atabs").onclick=e=>{
+    const b=e.target.closest(".chip");if(!b)return;
+    adminTab=b.dataset.k;
+    document.querySelectorAll("#atabs .chip").forEach(c=>c.setAttribute("aria-pressed",String(c.dataset.k===adminTab)));
+    fill();
+  };
+  const arm=(b,label,fn)=>{let a=false;b.onclick=async()=>{if(!a){a=true;b.dataset.o=b.textContent;b.textContent=label;setTimeout(()=>{if(a&&b.isConnected){a=false;b.textContent=b.dataset.o}},4000);return}b.disabled=true;await fn(b)}};
+  async function fill(){
+    const box=document.getElementById("alist");if(!box)return;
+    box.innerHTML=`<p class="empty">불러오는 중이에요...</p>`;
+    if(adminTab==="users"){
+      const r=await sb.from("profiles").select("id, username, banned, is_admin, is_mod, created_at").order("created_at",{ascending:false}).limit(300);
+      if(my!==rid)return;
+      if(r.error){box.innerHTML=`<p class="empty">불러오지 못했어요.<br>${esc(r.error.message)}<br>SQL(ban.sql)을 먼저 실행했는지 확인해 주세요.</p>`;return}
+      await ensureGames(my);
+      box.innerHTML=r.data.map(p=>{
+        const n=games.filter(g=>g.author_id===p.id).length;
+        const staff=p.is_admin||p.is_mod;
+        const act=(staff||p.id===me.id?"":`<button type="button" class="btn" data-ban="${esc(p.id)}" data-on="${p.banned?1:0}">${p.banned?"정지 해제":"정지하기"}</button>`)+(me.admin&&!p.is_admin&&p.id!==me.id?`<button type="button" class="btn" data-mod="${esc(p.id)}" data-on="${p.is_mod?1:0}">${p.is_mod?"부관리자 해임":"부관리자 임명"}</button>`:"");
+        return `<div class="mrow"><span class="mt"><a class="au" href="#user-${esc(p.username)}">${esc(p.username)}님</a>${p.is_admin?` <span class="sitebadge">관리자</span>`:p.is_mod?` <span class="sitebadge">부관리자</span>`:""}${p.banned?` <span class="tag ban">정지</span>`:""}<small>게임 ${n}개 · 가입 ${fmt(p.created_at)}</small></span>${act}</div>`;
+      }).join("")||`<p class="empty">사용자가 없어요.</p>`;
+      box.querySelectorAll("[data-mod]").forEach(b=>{
+        const on=b.dataset.on==="1";
+        arm(b,on?"정말 해임할까요?":"정말 임명할까요?",async()=>{
+          const w=await sb.rpc("admin_set_mod",{uid:b.dataset.mod,flag:!on});
+          if(w.error){alert("처리하지 못했어요. "+w.error.message);b.disabled=false;return}
+          fill();
+        });
+      });
+      box.querySelectorAll("[data-ban]").forEach(b=>{
+        const on=b.dataset.on==="1";
+        arm(b,on?"정말 해제할까요?":"정지하고 게임 숨길까요?",async()=>{
+          const w=await sb.rpc("admin_set_ban",{uid:b.dataset.ban,flag:!on});
+          if(w.error){alert("처리하지 못했어요. "+w.error.message);b.disabled=false;return}
+          loaded=false;fill();
+        });
+      });
+    }else if(adminTab==="reviews"){
+      let r=await sb.from("reviews").select("*, profiles!reviews_user_id_fkey(username), games(name)").order("created_at",{ascending:false}).limit(100);
+      if(r.error)r=await sb.from("reviews").select("*, profiles!reviews_user_id_fkey(username)").order("created_at",{ascending:false}).limit(100);
+      if(my!==rid)return;
+      if(r.error){box.innerHTML=`<p class="empty">불러오지 못했어요.<br>${esc(r.error.message)}</p>`;return}
+      box.innerHTML=r.data.map(x=>`<div class="mrow"><span class="mt">${esc(x.profiles?.username||"?")}님 · ${"★".repeat(x.rating)}${"☆".repeat(5-x.rating)}${x.games?.name?` · <a class="au" href="#game-${esc(x.game_id)}">${esc(x.games.name)}</a>`:""}<small>${esc(x.body||"(내용 없음)")} · ${fmt(x.created_at)}</small></span><button type="button" class="btn" data-del="${esc(x.id)}">삭제</button></div>`).join("")||`<p class="empty">후기가 없어요.</p>`;
+      box.querySelectorAll("[data-del]").forEach(b=>arm(b,"정말 삭제할까요?",async()=>{
+        const d=await sb.from("reviews").delete().eq("id",b.dataset.del).select("id");
+        if(d.error||!d.data||!d.data.length){alert("삭제하지 못했어요. "+(d.error?d.error.message:"권한 설정(SQL)을 확인해 주세요."));b.disabled=false;return}
+        loaded=false;fill();
+      }));
+    }else if(adminTab==="updates"){
+      const r=await sb.from("updates").select(UPD_SEL).order("created_at",{ascending:false}).limit(100);
+      if(my!==rid)return;
+      if(r.error){box.innerHTML=`<p class="empty">불러오지 못했어요.<br>${esc(r.error.message)}</p>`;return}
+      box.innerHTML=r.data.map(u=>`<div class="mrow"><span class="mt">${u.game_id?esc(u.games?.name||"게임"):"개블현스"} · ${esc(KIND[u.kind]||"")} · ${esc(u.profiles?.username||"?")}님<small>${esc(String(u.body).slice(0,120))} · ${fmt(u.created_at)}</small></span>${me.admin||u.game_id?`<button type="button" class="btn" data-del="${esc(u.id)}">삭제</button>`:""}</div>`).join("")||`<p class="empty">소식이 없어요.</p>`;
+      box.querySelectorAll("[data-del]").forEach(b=>arm(b,"정말 삭제할까요?",async()=>{
+        const d=await sb.from("updates").delete().eq("id",b.dataset.del).select("id");
+        if(d.error||!d.data||!d.data.length){alert("삭제하지 못했어요. "+(d.error?d.error.message:"권한 설정(SQL)을 확인해 주세요."));b.disabled=false;return}
+        fill();
+      }));
+    }else{
+      await loadGames();loaded=true;
+      if(my!==rid)return;
+      box.innerHTML=games.map(g=>`<div class="mrow"><span class="mt"><a class="au" href="#game-${esc(g.id)}">${esc(g.name)}</a>${g.hidden?` <span class="tag hid">숨김</span>`:""}<small>${esc(g.author)}님 · ${fmt(g.created_at)}</small></span><button type="button" class="btn" data-h="${esc(g.id)}" data-on="${g.hidden?1:0}">${g.hidden?"다시 보이게":"숨기기"}</button></div>`).join("")||`<p class="empty">게임이 없어요.</p>`;
+      box.querySelectorAll("[data-h]").forEach(b=>{
+        const on=b.dataset.on==="1";
+        arm(b,on?"보이게 할까요?":"정말 숨길까요?",async()=>{
+          const w=await sb.from("games").update({hidden:!on}).eq("id",b.dataset.h).select("id");
+          if(w.error||!w.data||!w.data.length){alert("처리하지 못했어요. "+(w.error?w.error.message:""));b.disabled=false;return}
+          fill();
+        });
+      });
+    }
+  }
+  fill();
 }
 
 function authError(e){
@@ -733,6 +911,7 @@ async function route(){
   else if(h.startsWith("user-")){drawNav("");await profileView(decodeURIComponent(h.slice(5)),my)}
   else if(h==="news"){drawNav("news");await newsView(my)}
   else if(h.startsWith("update-")){drawNav("");await updateForm(h.slice(7),my)}
+  else if(h==="admin"){drawNav("admin");await adminView(my)}
   else if(h==="me"){drawNav("me");await meView(my)}
   else if(h==="login"){drawNav("login");login()}
   else if(h==="upload"){drawNav("upload");formView(null)}
