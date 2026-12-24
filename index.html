@@ -139,6 +139,7 @@ footer{max-width:980px;margin:0 auto;padding:0 16px 40px;font-size:12.5px;color:
 .ritem p{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:4px}
 .banbar{background:var(--danger);color:#fff;text-align:center;padding:9px 14px;font-size:13.5px;font-weight:700}.mrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:10px 14px}.mrow .mt{flex:1 1 200px;min-width:0;font-size:14px;overflow-wrap:anywhere}.mrow .mt small{display:block;color:var(--muted);font-size:12px}.mrow .btn{padding:6px 12px;font-size:13px}.mlist{display:flex;flex-direction:column;gap:8px;margin-top:12px}.tag.ban{background:var(--danger);color:#fff}
 .sortsel{align-self:stretch;min-height:44px;font:inherit;color:inherit;padding:0 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface);cursor:pointer;flex:none}
+.bub{max-width:82%;padding:9px 13px;border-radius:16px;font-size:14.5px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}.bub.me{align-self:flex-end;background:var(--ink);color:#fff;border-bottom-right-radius:5px}.bub.you{align-self:flex-start;background:var(--surface);border:1px solid var(--line);border-bottom-left-radius:5px}.bwrap{display:flex;flex-direction:column;gap:2px}.bwrap.me{align-items:flex-end}.bmeta{font-size:11.5px;color:var(--muted);display:flex;gap:8px;align-items:center}.thread{display:flex;flex-direction:column;gap:10px;max-height:56vh;overflow-y:auto;padding:4px 2px;margin:10px 0}.cform{display:flex;gap:8px;align-items:flex-end}.cform textarea{flex:1;min-height:46px;max-height:140px;resize:vertical;padding:11px 13px;border:1px solid var(--line);border-radius:14px;background:var(--surface);font:inherit;color:inherit}.conv{display:flex;align-items:center;gap:12px;padding:12px 14px;background:var(--surface);border:1px solid var(--line);border-radius:16px;color:inherit}.conv .mt{flex:1;min-width:0}.conv .mt b{display:block}.conv .mt span{display:block;color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.conv .cnt{background:var(--danger);color:#fff;border-radius:99px;padding:1px 8px;font-size:12px;font-weight:700}.safe{font-size:12.5px;color:var(--muted);margin-top:6px}
 .linkbtn{border:0;background:none;color:var(--muted);font-size:12px;cursor:pointer;padding:0;margin-left:auto}
 </style>
 <style>
@@ -201,6 +202,7 @@ function setRatings(g,arr){g.rcount=arr.length;g.ravg=arr.length?arr.reduce((a,b
 const canManage=g=>!!me&&(me.id===g.author_id||me.admin);
 const isStaff=()=>!!me&&!!(me.admin||me.mod);
 let myRatings=new Map();
+let unread=0, chatTimer=null;
 
 async function loadMe(){
   me=null;liked=new Set();following=new Set();myRatings=new Map();
@@ -239,6 +241,7 @@ async function loadGames(){
 function drawNav(page){
   curPage=page;
   nav.innerHTML=`<a href="#home" class="${page==="home"?"on":""}">게임 목록</a><a href="#news" class="${page==="news"?"on":""}">소식${newsDot?`<span class="dot" aria-label="새 소식"></span>`:""}</a><a href="#upload" class="${page==="upload"?"on":""}">게임 올리기</a>`+
+    (me?`<a href="#inbox" class="${page==="inbox"?"on":""}">쪽지${unread?`<span class="dot" aria-label="안 읽은 쪽지 ${unread}개"></span>`:""}</a>`:"")+
     (isStaff()?`<a href="#admin" class="${page==="admin"?"on":""}">관리</a>`:"")+(me?`<a href="#user-${esc(me.name)}" class="${page==="me"?"on":""}">${esc(me.name)}님${me.admin?" (관리자)":me.mod?" (부관리자)":""}</a><button type="button" id="logout">로그아웃</button>`:`<a href="#login" class="${page==="login"?"on":""}">로그인</a>`);
   const bb=document.getElementById("banbar");
   if(bb){bb.hidden=!(me&&me.banned);bb.textContent="이용이 정지된 계정이에요. 게임, 후기, 소식을 올리거나 수정할 수 없어요."}
@@ -516,7 +519,7 @@ async function profileView(name,my){
   <section class="detail">
     <div class="phead">${avatarHTML(p.username,p.avatar_url,"lg")}<div><h1>${esc(p.username)}</h1><p class="meta">게임 ${list.length}개 · <span id="fcnt">팔로워 0명</span> · 가입 ${fmt(p.created_at)}</p></div></div>
     <p class="intro">${esc(p.bio||"아직 자기소개가 없어요.")}</p>
-    ${me&&me.id===p.id?`<div class="actions"><a class="btn" href="#me">프로필 수정</a></div>`:`<div class="actions"><button type="button" class="btn${me&&following.has(p.id)?"":" primary"}" id="fbtn" aria-pressed="${!!(me&&following.has(p.id))}">${me&&following.has(p.id)?"팔로잉":"팔로우"}</button></div>`}
+    ${me&&me.id===p.id?`<div class="actions"><a class="btn" href="#me">프로필 수정</a></div>`:`<div class="actions">${me&&list.length?`<a class="btn" href="#chat-${encodeURIComponent(p.username)}">쪽지 보내기</a>`:""}<button type="button" class="btn${me&&following.has(p.id)?"":" primary"}" id="fbtn" aria-pressed="${!!(me&&following.has(p.id))}">${me&&following.has(p.id)?"팔로잉":"팔로우"}</button></div>`}
   </section>
   <h2 class="intro-h" style="margin:20px 0 10px">올린 게임</h2>
   <div class="grid" id="grid">${list.length?list.map(cardHTML).join(""):`<p class="empty">아직 올린 게임이 없어요.</p>`}</div>`;
@@ -728,10 +731,104 @@ async function updateForm(target,my){
 }
 
 
+function chatErr(e){
+  const m=String(e&&e.message||e);
+  if(/row-level security|violates/i.test(m))return "보낼 수 없어요. 게임을 올린 개발자끼리만 쪽지를 보낼 수 있고, 상대가 차단했거나 1시간에 30개를 넘으면 막혀요.";
+  return "보내지 못했어요. "+m;
+}
+async function inboxView(my){
+  if(!me){view.innerHTML=`<section class="panel"><h1>쪽지</h1><p>먼저 로그인해 주세요.</p><a class="btn primary" href="#login" style="justify-content:center">로그인하러 가기</a></section>`;return}
+  view.innerHTML=`<p class="empty">불러오는 중이에요...</p>`;
+  const r=await sb.from("messages").select("*, sender:profiles!messages_sender_id_fkey(username, avatar_url), recipient:profiles!messages_recipient_id_fkey(username, avatar_url)").order("created_at",{ascending:false}).limit(300);
+  if(my!==rid)return;
+  if(r.error){view.innerHTML=`<p class="empty">쪽지를 불러오지 못했어요.<br>${esc(r.error.message)}<br>SQL(chat.sql)을 먼저 실행했는지 확인해 주세요.</p>`;return}
+  const conv=new Map();
+  for(const m of r.data){
+    const other=m.sender_id===me.id?m.recipient:m.sender;
+    const key=m.sender_id===me.id?m.recipient_id:m.sender_id;
+    if(!other)continue;
+    if(!conv.has(key))conv.set(key,{name:other.username,avatar:other.avatar_url,last:m,unread:0});
+    if(m.recipient_id===me.id&&!m.read_at)conv.get(key).unread++;
+  }
+  const list=[...conv.values()];
+  view.innerHTML=`<div class="ph2"><h1>쪽지</h1></div>
+    <p class="meta">게임을 올린 개발자끼리 콜라보나 상의를 할 수 있어요. 쪽지는 보낸 사람과 받은 사람만 볼 수 있어요.</p>
+    <div class="mlist">${list.length?list.map(c=>`<a class="conv" href="#chat-${encodeURIComponent(c.name)}">${avatarHTML(c.name,c.avatar)}<span class="mt"><b>${esc(c.name)}님</b><span>${c.last.sender_id===me.id?"나: ":""}${esc(c.last.body)}</span></span>${c.unread?`<span class="cnt">${c.unread}</span>`:`<small class="meta">${fmt(c.last.created_at)}</small>`}</a>`).join(""):`<p class="empty">아직 주고받은 쪽지가 없어요.<br>다른 개발자의 프로필에서 "쪽지 보내기"를 눌러 보세요.</p>`}</div>`;
+  refreshUnread();
+}
+async function chatView(name,my){
+  if(!me){view.innerHTML=`<section class="panel"><h1>쪽지</h1><p>먼저 로그인해 주세요.</p><a class="btn primary" href="#login" style="justify-content:center">로그인하러 가기</a></section>`;return}
+  if(!await ensureGames(my))return;
+  const pr=await sb.from("profiles").select("id, username, avatar_url").eq("username",name).maybeSingle();
+  if(my!==rid)return;
+  const p=pr.data;
+  if(!p||p.id===me.id){view.innerHTML=`<a class="back" href="#inbox">← 쪽지</a><p class="empty">대화할 수 있는 사용자가 아니에요.</p>`;return}
+  const mineGames=games.some(g=>g.author_id===me.id), theirGames=games.some(g=>g.author_id===p.id);
+  const br=await sb.from("blocks").select("blocked_id").eq("blocker_id",me.id).eq("blocked_id",p.id);
+  let blocked=!!(br.data&&br.data.length);
+  let note="";
+  if(me.banned)note="정지된 계정은 쪽지를 보낼 수 없어요.";
+  else if(!mineGames)note="게임을 올린 개발자만 쪽지를 보낼 수 있어요. 먼저 게임을 올려 보세요.";
+  else if(!theirGames)note="이 사용자는 아직 올린 게임이 없어서 쪽지를 보낼 수 없어요.";
+  view.innerHTML=`<a class="back" href="#inbox">← 쪽지</a>
+    <div class="ph2"><div class="phead">${avatarHTML(p.username,p.avatar_url)}<h1 style="font-size:20px"><a href="#user-${esc(p.username)}">${esc(p.username)}님</a></h1></div><button type="button" class="btn" id="blk"></button></div>
+    <div class="thread" id="thread" aria-live="polite"><p class="empty">불러오는 중이에요...</p></div>
+    ${note?`<p class="meta">${esc(note)}</p>`:`<form class="cform" id="cform"><textarea id="cbody" maxlength="500" rows="2" placeholder="쪽지를 입력해 주세요 (500자까지)" aria-label="쪽지 내용"></textarea><button class="btn primary" id="csend" type="submit">보내기</button></form>`}
+    <p class="err" id="cerr" role="alert"></p>
+    <p class="safe">모르는 링크는 열기 전에 조심해 주세요. 링크는 눌러서 열리지 않고 글자로만 보여요. 불편한 쪽지는 "신고"하면 그 쪽지만 관리자에게 전달돼요.</p>`;
+  const th=document.getElementById("thread"), cerr=document.getElementById("cerr"), blk=document.getElementById("blk");
+  const paintBlk=()=>{blk.textContent=blocked?"차단 해제":"차단하기"};paintBlk();
+  let armedB=false;
+  blk.onclick=async()=>{
+    if(!blocked&&!armedB){armedB=true;blk.textContent="이 사람의 쪽지를 막을까요?";setTimeout(()=>{armedB=false;if(blk.isConnected)paintBlk()},4000);return}
+    armedB=false;blk.disabled=true;
+    const w=blocked?await sb.from("blocks").delete().eq("blocker_id",me.id).eq("blocked_id",p.id):await sb.from("blocks").insert({blocker_id:me.id,blocked_id:p.id});
+    blk.disabled=false;
+    if(w.error){cerr.textContent="처리하지 못했어요. "+w.error.message;return}
+    blocked=!blocked;paintBlk();
+  };
+  let lastSig="";
+  async function load(){
+    const q=await sb.from("messages").select("*").or(`and(sender_id.eq.${me.id},recipient_id.eq.${p.id}),and(sender_id.eq.${p.id},recipient_id.eq.${me.id})`).order("created_at",{ascending:true}).limit(200);
+    if(my!==rid||!document.getElementById("thread"))return;
+    if(q.error){th.innerHTML=`<p class="empty">불러오지 못했어요.<br>${esc(q.error.message)}</p>`;return}
+    const sig=q.data.map(m=>m.id+(m.read_at?"r":"")).join(",");
+    if(sig===lastSig)return;
+    lastSig=sig;
+    const near=th.scrollHeight-th.scrollTop-th.clientHeight<80||!th.dataset.init;
+    th.innerHTML=q.data.length?q.data.map(m=>{
+      const mine=m.sender_id===me.id;
+      return `<div class="bwrap ${mine?"me":"you"}"><div class="bub ${mine?"me":"you"}">${esc(m.body)}</div><div class="bmeta"><span>${new Date(m.created_at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}${mine&&m.read_at?" · 읽음":""}</span>${mine?`<button type="button" class="linkbtn" style="margin:0" data-undo="${esc(m.id)}">삭제</button>`:`<button type="button" class="linkbtn" style="margin:0" data-rep="${esc(m.id)}">신고</button>`}</div></div>`;
+    }).join(""):`<p class="empty">아직 쪽지가 없어요. 먼저 인사해 보세요!</p>`;
+    th.dataset.init="1";
+    if(near)th.scrollTop=th.scrollHeight;
+    th.querySelectorAll("[data-undo]").forEach(b=>{let a=false;b.onclick=async()=>{if(!a){a=true;b.textContent="정말 삭제할까요?";return}const d=await sb.from("messages").delete().eq("id",b.dataset.undo);if(d.error){cerr.textContent="삭제하지 못했어요. "+d.error.message;return}lastSig="";load()}});
+    th.querySelectorAll("[data-rep]").forEach(b=>{let a=false;b.onclick=async()=>{if(!a){a=true;b.textContent="관리자에게 신고할까요?";return}b.disabled=true;const w=await sb.from("message_reports").insert({message_id:b.dataset.rep,reporter_id:me.id});if(w.error){b.disabled=false;b.textContent=/duplicate|unique/i.test(w.error.message)?"이미 신고했어요":"신고 실패";return}b.textContent="신고했어요"}});
+    // 읽음 표시
+    if(q.data.some(m=>m.recipient_id===me.id&&!m.read_at)){
+      await sb.from("messages").update({read_at:new Date().toISOString()}).eq("recipient_id",me.id).eq("sender_id",p.id).is("read_at",null);
+      refreshUnread();
+    }
+  }
+  await load();
+  chatTimer=setInterval(()=>{if(my!==rid){clearInterval(chatTimer);return}if(!document.hidden)load()},5000);
+  const form=document.getElementById("cform");
+  if(form)form.onsubmit=async e=>{
+    e.preventDefault();
+    const ta=document.getElementById("cbody"), btn=document.getElementById("csend"), body=ta.value.trim();
+    if(!body)return;
+    cerr.textContent="";btn.disabled=true;
+    const w=await sb.from("messages").insert({sender_id:me.id,recipient_id:p.id,body});
+    btn.disabled=false;
+    if(w.error){cerr.textContent=chatErr(w.error);return}
+    ta.value="";lastSig="";th.dataset.init="";await load();
+  };
+}
+
 let adminTab="users";
 async function adminView(my){
   if(!isStaff()){view.innerHTML=`<a class="back" href="#home">← 게임 목록</a><p class="empty">관리자만 볼 수 있어요.</p>`;return}
-  const TABS=[["users","사용자"],["reviews","후기"],["updates","소식"],["games","게임"]];
+  const TABS=[["users","사용자"],["reviews","후기"],["updates","소식"],["games","게임"],["reports","쪽지 신고"]];
   view.innerHTML=`<div class="ph2"><h1>관리</h1></div>
     <div class="chips" id="atabs" role="group" aria-label="관리 종류">${TABS.map(([k,v])=>`<button type="button" class="chip" data-k="${k}" aria-pressed="${adminTab===k}">${v}</button>`).join("")}</div>
     <div class="mlist" id="alist"><p class="empty">불러오는 중이에요...</p></div>`;
@@ -792,6 +889,21 @@ async function adminView(my){
         const d=await sb.from("updates").delete().eq("id",b.dataset.del).select("id");
         if(d.error||!d.data||!d.data.length){alert("삭제하지 못했어요. "+(d.error?d.error.message:"권한 설정(SQL)을 확인해 주세요."));b.disabled=false;return}
         fill();
+      }));
+    }else if(adminTab==="reports"){
+      const r=await sb.from("message_reports").select("*, s:profiles!message_reports_sender_id_fkey(username, banned, is_admin, is_mod)").order("handled",{ascending:true}).order("created_at",{ascending:false}).limit(100);
+      if(my!==rid)return;
+      if(r.error){box.innerHTML=`<p class="empty">불러오지 못했어요.<br>${esc(r.error.message)}<br>SQL(chat.sql)을 먼저 실행했는지 확인해 주세요.</p>`;return}
+      box.innerHTML=r.data.map(x=>{
+        const st=x.s&&(x.s.is_admin||x.s.is_mod);
+        return `<div class="mrow"><span class="mt">${esc(x.s?.username||"?")}님이 보낸 쪽지${x.handled?` <span class="tag">처리됨</span>`:""}${x.s?.banned?` <span class="tag ban">정지</span>`:""}<small>${esc(x.body||"")} · ${fmt(x.created_at)}</small></span>${!st&&x.s&&!x.s.banned?`<button type="button" class="btn" data-bsender="${esc(x.sender_id)}">정지하기</button>`:""}${x.handled?"":`<button type="button" class="btn" data-done="${esc(x.id)}">처리 완료</button>`}<button type="button" class="btn" data-rdel="${esc(x.id)}">삭제</button></div>`;
+      }).join("")||`<p class="empty">신고된 쪽지가 없어요.</p>`;
+      box.querySelectorAll("[data-done]").forEach(b=>b.onclick=async()=>{b.disabled=true;await sb.from("message_reports").update({handled:true}).eq("id",b.dataset.done);fill()});
+      box.querySelectorAll("[data-rdel]").forEach(b=>arm(b,"정말 삭제할까요?",async()=>{await sb.from("message_reports").delete().eq("id",b.dataset.rdel);fill()}));
+      box.querySelectorAll("[data-bsender]").forEach(b=>arm(b,"정지하고 게임 숨길까요?",async()=>{
+        const w=await sb.rpc("admin_set_ban",{uid:b.dataset.bsender,flag:true});
+        if(w.error){alert("처리하지 못했어요. "+w.error.message);b.disabled=false;return}
+        loaded=false;fill();
       }));
     }else{
       await loadGames();loaded=true;
@@ -903,7 +1015,15 @@ async function editView(id,my){
   formView(g);
 }
 
+async function refreshUnread(){
+  if(!me){unread=0;return}
+  const r=await sb.from("messages").select("id",{count:"exact",head:true}).eq("recipient_id",me.id).is("read_at",null);
+  const n=r.error?0:(r.count||0);
+  if(n!==unread){unread=n;drawNav(curPage)}
+}
+setInterval(()=>{if(!document.hidden)refreshUnread()},60000);
 async function route(){
+  clearInterval(chatTimer);
   const my=++rid, h=location.hash.slice(1)||"home";
   window.scrollTo(0,0);
   if(h.startsWith("game-")){drawNav("");await detail(h.slice(5),my)}
@@ -911,11 +1031,14 @@ async function route(){
   else if(h.startsWith("user-")){drawNav("");await profileView(decodeURIComponent(h.slice(5)),my)}
   else if(h==="news"){drawNav("news");await newsView(my)}
   else if(h.startsWith("update-")){drawNav("");await updateForm(h.slice(7),my)}
+  else if(h==="inbox"){drawNav("inbox");await inboxView(my)}
+  else if(h.startsWith("chat-")){drawNav("inbox");await chatView(decodeURIComponent(h.slice(5)),my)}
   else if(h==="admin"){drawNav("admin");await adminView(my)}
   else if(h==="me"){drawNav("me");await meView(my)}
   else if(h==="login"){drawNav("login");login()}
   else if(h==="upload"){drawNav("upload");formView(null)}
   else{drawNav("home");await home(my)}
+  refreshUnread();
 }
 addEventListener("hashchange",route);
 (async()=>{
